@@ -275,7 +275,8 @@ elif menu == "3. Klasifikasi":
         df = get_records_df(selected_ds).drop(columns=["_id", "_dataset_name"])
         all_cols = df.columns.tolist()
 
-        target_col = st.selectbox("Pilih Kolom Target Kelas (Y):", all_cols, index=len(all_cols)-1)
+        default_idx = all_cols.index("target") if "target" in all_cols else len(all_cols) - 1
+        target_col = st.selectbox("Pilih Kolom Target Kelas (Y):", all_cols, index=default_idx)
         feat_cols = [c for c in df.select_dtypes(include=[np.number]).columns if c != target_col]
         test_size = st.slider("Proporsi Data Uji (Stratified):", 0.1, 0.4, 0.2, 0.05)
         max_depth = st.slider("Decision Tree max_depth:", 2, 20, 5)
@@ -284,8 +285,13 @@ elif menu == "3. Klasifikasi":
             X = df[feat_cols].dropna()
             y = df.loc[X.index, target_col]
 
+            if y.nunique() < 2 or y.nunique() > 20:
+                st.error("Kolom target harus berupa kelas kategori (2–20 kelas unik), seperti kolom 'target' pada dataset Wine atau Iris.")
+                st.stop()
+
+            stratify_param = y if y.value_counts().min() >= 2 else None
             X_train, X_test, y_train, y_test = train_test_split(
-                X, y, test_size=test_size, random_state=42, stratify=y
+                X, y, test_size=test_size, random_state=42, stratify=stratify_param
             )
             scaler = StandardScaler()
             X_train_sc = scaler.fit_transform(X_train)
@@ -322,7 +328,6 @@ elif menu == "3. Klasifikasi":
             st.dataframe(pd.DataFrame(eval_list), use_container_width=True)
             st.pyplot(fig)
             st.success("Hasil eksperimen klasifikasi disimpan ke MongoDB!")
-
 # ==========================================
 # MENU 4: KLASTERISASI
 # ==========================================
