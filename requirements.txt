@@ -1,0 +1,9 @@
+streamlit
+pymongo[srv]
+dnspython
+groq
+pandas
+numpy
+scikit-learn
+matplotlib
+seaborn
