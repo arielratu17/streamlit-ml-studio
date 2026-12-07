@@ -147,7 +147,6 @@ if menu == "1. Manajemen Data (MongoDB CRUD)":
 
             c_create, c_upd_del = st.columns(2)
 
-            # CREATE
             with c_create:
                 st.markdown("### ➕ Tambah Record Baru (Create)")
                 with st.form("form_create"):
@@ -163,7 +162,6 @@ if menu == "1. Manajemen Data (MongoDB CRUD)":
                         st.success("Record berhasil ditambahkan!")
                         st.rerun()
 
-            # UPDATE & DELETE
             with c_upd_del:
                 st.markdown("### 🔄 Ubah / Hapus Record (Update & Delete)")
                 selected_id = st.selectbox("Pilih `_id` Record:", df_curr["_id"].tolist())
@@ -226,4 +224,254 @@ elif menu == "2. Regresi":
                 st.session_state["reg_feats"] = feat_cols
                 eval_list = []
 
-                fig, axes = plt.subplots(1, 2
+                fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
+                for idx, (m_name, model) in enumerate(models.items()):
+                    model.fit(X_train, y_train)
+                    preds = model.predict(X_test)
+                    mae = round(mean_absolute_error(y_test, preds), 4)
+                    rmse = round(root_mean_squared_error(y_test, preds), 4)
+                    r2 = round(r2_score(y_test, preds), 4)
+
+                    metrics = {"MAE": mae, "RMSE": rmse, "R2": r2}
+                    eval_list.append({"Model": m_name, **metrics})
+                    st.session_state["reg_models"][m_name] = model
+                    save_experiment("Regresi", selected_ds, m_name, {"test_size": test_size, "n_estimators": n_est}, metrics)
+
+                    axes[idx].scatter(y_test, preds, alpha=0.7, edgecolors="k")
+                    axes[idx].plot([y_test.min(), y_test.max()], [y_test.min(), y_test.max()], "r--", lw=2)
+                    axes[idx].set_title(f"{m_name} (R² = {r2})")
+                    axes[idx].set_xlabel("Nilai Aktual")
+                    axes[idx].set_ylabel("Nilai Prediksi")
+
+                st.subheader("📊 Perbandingan Metrik Regresi")
+                st.dataframe(pd.DataFrame(eval_list), use_container_width=True)
+                st.pyplot(fig)
+                st.success("Hasil eksperimen berhasil disimpan ke MongoDB!")
+
+            if "reg_models" in st.session_state and st.session_state.get("reg_feats") == feat_cols:
+                st.subheader("🔮 Prediksi Data Baru")
+                with st.form("form_pred_reg"):
+                    input_vals = {}
+                    cols_ui = st.columns(3)
+                    for i, c in enumerate(feat_cols):
+                        with cols_ui[i % 3]:
+                            input_vals[c] = st.number_input(f"{c}", value=float(X[c].mean()), key=f"reg_in_{c}")
+                    if st.form_submit_button("Prediksi Sekarang"):
+                        in_df = pd.DataFrame([input_vals])
+                        for m_name, m_obj in st.session_state["reg_models"].items():
+                            pred_val = m_obj.predict(in_df)[0]
+                            st.write(f"**{m_name}:** `{pred_val:.4f}`")
+
+# ==========================================
+# MENU 3: KLASIFIKASI
+# ==========================================
+elif menu == "3. Klasifikasi":
+    st.title("🎯 Modul Klasifikasi (scikit-learn)")
+    ds_names = col_datasets.distinct("_dataset_name")
+    if not ds_names:
+        st.warning("Dataset kosong. Silakan isi data di menu Manajemen Data terlebih dahulu.")
+    else:
+        selected_ds = st.selectbox("Pilih Dataset dari MongoDB:", ds_names)
+        df = get_records_df(selected_ds).drop(columns=["_id", "_dataset_name"])
+        all_cols = df.columns.tolist()
+
+        target_col = st.selectbox("Pilih Kolom Target Kelas (Y):", all_cols, index=len(all_cols)-1)
+        feat_cols = [c for c in df.select_dtypes(include=[np.number]).columns if c != target_col]
+        test_size = st.slider("Proporsi Data Uji (Stratified):", 0.1, 0.4, 0.2, 0.05)
+        max_depth = st.slider("Decision Tree max_depth:", 2, 20, 5)
+
+        if st.button("Latih & Evaluasi Model Klasifikasi"):
+            X = df[feat_cols].dropna()
+            y = df.loc[X.index, target_col]
+
+            X_train, X_test, y_train, y_test = train_test_split(
+                X, y, test_size=test_size, random_state=42, stratify=y
+            )
+            scaler = StandardScaler()
+            X_train_sc = scaler.fit_transform(X_train)
+            X_test_sc = scaler.transform(X_test)
+
+            models = {
+                "Logistic Regression": LogisticRegression(max_iter=1000, random_state=42),
+                "Decision Tree": DecisionTreeClassifier(max_depth=max_depth, random_state=42)
+            }
+
+            eval_list = []
+            fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
+            labels = sorted(y.unique())
+
+            for idx, (m_name, model) in enumerate(models.items()):
+                model.fit(X_train_sc, y_train)
+                preds = model.predict(X_test_sc)
+                metrics = {
+                    "Accuracy": round(accuracy_score(y_test, preds), 4),
+                    "Precision": round(precision_score(y_test, preds, average="weighted", zero_division=0), 4),
+                    "Recall": round(recall_score(y_test, preds, average="weighted", zero_division=0), 4),
+                    "F1-Score": round(f1_score(y_test, preds, average="weighted", zero_division=0), 4)
+                }
+                eval_list.append({"Model": m_name, **metrics})
+                save_experiment("Klasifikasi", selected_ds, m_name, {"test_size": test_size, "max_depth": max_depth}, metrics)
+
+                cm = confusion_matrix(y_test, preds, labels=labels)
+                sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", xticklabels=labels, yticklabels=labels, ax=axes[idx])
+                axes[idx].set_title(f"Confusion Matrix: {m_name}")
+                axes[idx].set_xlabel("Prediksi")
+                axes[idx].set_ylabel("Aktual")
+
+            st.subheader("📊 Perbandingan Metrik Klasifikasi")
+            st.dataframe(pd.DataFrame(eval_list), use_container_width=True)
+            st.pyplot(fig)
+            st.success("Hasil eksperimen klasifikasi disimpan ke MongoDB!")
+
+# ==========================================
+# MENU 4: KLASTERISASI
+# ==========================================
+elif menu == "4. Klasterisasi":
+    st.title("🧩 Modul Klasterisasi (scikit-learn)")
+    ds_names = col_datasets.distinct("_dataset_name")
+    if not ds_names:
+        st.warning("Dataset kosong. Silakan isi data di menu Manajemen Data terlebih dahulu.")
+    else:
+        selected_ds = st.selectbox("Pilih Dataset dari MongoDB:", ds_names)
+        df = get_records_df(selected_ds).drop(columns=["_id", "_dataset_name"])
+        num_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+
+        selected_feats = st.multiselect("Pilih Fitur untuk Klasterisasi:", num_cols, default=num_cols[:min(4, len(num_cols))])
+        k_clusters = st.slider("Jumlah Klaster (K):", 2, 8, 3)
+        second_method = st.selectbox("Metode Pembanding Kedua:", ["Agglomerative Clustering", "DBSCAN"])
+        eps_val = st.slider("DBSCAN eps (jika memilih DBSCAN):", 0.2, 3.0, 0.8, 0.1)
+
+        if len(selected_feats) >= 2 and st.button("Jalankan Analisis Klasterisasi"):
+            X = df[selected_feats].dropna()
+            X_sc = StandardScaler().fit_transform(X)
+
+            inertias, sil_scores = [], []
+            k_range = range(2, 9)
+            for k in k_range:
+                km = KMeans(n_clusters=k, random_state=42, n_init=10).fit(X_sc)
+                inertias.append(km.inertia_)
+                sil_scores.append(silhouette_score(X_sc, km.labels_))
+
+            fig_eval, ax_e = plt.subplots(1, 2, figsize=(12, 4))
+            ax_e[0].plot(list(k_range), inertias, "bo-")
+            ax_e[0].set_title("Metode Elbow (Inertia)")
+            ax_e[0].set_xlabel("Jumlah Klaster (K)")
+            ax_e[0].set_ylabel("Inertia")
+
+            ax_e[1].plot(list(k_range), sil_scores, "go-")
+            ax_e[1].set_title("Silhouette Score vs K")
+            ax_e[1].set_xlabel("Jumlah Klaster (K)")
+            ax_e[1].set_ylabel("Silhouette Score")
+            st.pyplot(fig_eval)
+
+            km_model = KMeans(n_clusters=k_clusters, random_state=42, n_init=10)
+            labels_km = km_model.fit_predict(X_sc)
+            sil_km = round(silhouette_score(X_sc, labels_km), 4)
+            save_experiment("Klasterisasi", selected_ds, "KMeans", {"n_clusters": k_clusters}, {"Silhouette": sil_km})
+
+            if second_method == "Agglomerative Clustering":
+                m2 = AgglomerativeClustering(n_clusters=k_clusters)
+                labels_m2 = m2.fit_predict(X_sc)
+            else:
+                m2 = DBSCAN(eps=eps_val, min_samples=5)
+                labels_m2 = m2.fit_predict(X_sc)
+
+            unique_m2 = set(labels_m2)
+            if len(unique_m2) > 1 and not (len(unique_m2) == 2 and -1 in unique_m2 and list(labels_m2).count(-1) == len(labels_m2)-1):
+                sil_m2 = round(silhouette_score(X_sc, labels_m2), 4)
+            else:
+                sil_m2 = -1.0
+            save_experiment("Klasterisasi", selected_ds, second_method, {"k_or_eps": k_clusters if second_method == "Agglomerative Clustering" else eps_val}, {"Silhouette": sil_m2})
+
+            st.write(f"**Silhouette Score KMeans:** `{sil_km}` | **{second_method}:** `{sil_m2}`")
+
+            pca = PCA(n_components=2, random_state=42)
+            X_pca = pca.fit_transform(X_sc)
+
+            fig_pca, ax_p = plt.subplots(1, 2, figsize=(12, 4.5))
+            sc1 = ax_p[0].scatter(X_pca[:, 0], X_pca[:, 1], c=labels_km, cmap="viridis", alpha=0.8)
+            ax_p[0].set_title(f"PCA 2D - KMeans (K={k_clusters})")
+            plt.colorbar(sc1, ax=ax_p[0])
+
+            sc2 = ax_p[1].scatter(X_pca[:, 0], X_pca[:, 1], c=labels_m2, cmap="plasma", alpha=0.8)
+            ax_p[1].set_title(f"PCA 2D - {second_method}")
+            plt.colorbar(sc2, ax=ax_p[1])
+            st.pyplot(fig_pca)
+
+            st.subheader("📋 Profil Rata-Rata Tiap Klaster (KMeans)")
+            df_prof = X.copy()
+            df_prof["Cluster"] = labels_km
+            st.dataframe(df_prof.groupby("Cluster").mean().round(4), use_container_width=True)
+
+# ==========================================
+# MENU 5: RIWAYAT EKSPERIMEN & DISKUSI GROQ
+# ==========================================
+elif menu == "5. Riwayat Eksperimen & Diskusi AI (Groq)":
+    st.title("💬 Riwayat Eksperimen & Diskusi dengan Groq AI")
+
+    exps = list(col_experiments.find().sort("_id", -1).limit(20))
+    if not exps:
+        st.warning("Belum ada riwayat eksperimen. Jalankan model di menu Regresi, Klasifikasi, atau Klasterisasi terlebih dahulu.")
+    else:
+        df_exp = pd.DataFrame(exps).drop(columns=["_id"])
+        st.subheader("📜 Riwayat Eksperimen Tersimpan di MongoDB")
+        st.dataframe(df_exp, use_container_width=True)
+
+        if "messages" not in st.session_state:
+            saved_chats = list(col_chats.find().sort("_id", 1))
+            st.session_state["messages"] = [{"role": c["role"], "content": c["content"]} for c in saved_chats]
+
+        col_btn1, col_btn2 = st.columns([1, 1])
+        with col_btn1:
+            analyze_btn = st.button("🤖 Diskusikan dengan AI (Analisis Metrik Terbaru)")
+        with col_btn2:
+            if st.button("🗑️ Bersihkan Riwayat Chat"):
+                col_chats.delete_many({})
+                st.session_state["messages"] = []
+                st.rerun()
+
+        ringkasan_exp = df_exp.head(10).to_string(index=False)
+
+        if analyze_btn:
+            prompt_awal = (
+                "Berikut adalah hasil eksperimen Machine Learning terbaru saya dari MongoDB:\n\n"
+                f"{ringkasan_exp}\n\n"
+                "Tolong jelaskan arti metrik-metrik tersebut dalam bahasa Indonesia yang mudah dipahami, "
+                "bandingkan performa antar model yang diuji, dan berikan saran perbaikan konkret."
+            )
+            st.session_state["messages"].append({"role": "user", "content": prompt_awal})
+            col_chats.insert_one({"role": "user", "content": prompt_awal, "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+
+            response = groq_client.chat.completions.create(
+                model="llama-3.3-70b-versatile",
+                messages=[
+                    {"role": "system", "content": "Anda adalah asisten dosen Data Science dan Machine Learning yang menjawab dalam bahasa Indonesia secara terstruktur dan analitis."},
+                    *st.session_state["messages"]
+                ]
+            )
+            ai_reply = response.choices[0].message.content
+            st.session_state["messages"].append({"role": "assistant", "content": ai_reply})
+            col_chats.insert_one({"role": "assistant", "content": ai_reply, "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+
+        for msg in st.session_state["messages"]:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+
+        if user_input := st.chat_input("Tanyakan lanjutan seputar hasil model Anda..."):
+            st.session_state["messages"].append({"role": "user", "content": user_input})
+            col_chats.insert_one({"role": "user", "content": user_input, "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+            with st.chat_message("user"):
+                st.markdown(user_input)
+
+            with st.chat_message("assistant"):
+                response = groq_client.chat.completions.create(
+                    model="llama-3.3-70b-versatile",
+                    messages=[
+                        {"role": "system", "content": f"Anda adalah asisten Data Science berbahasa Indonesia. Konteks eksperimen user:\n{ringkasan_exp}"},
+                        *st.session_state["messages"]
+                    ]
+                )
+                ai_reply = response.choices[0].message.content
+                st.markdown(ai_reply)
+                st.session_state["messages"].append({"role": "assistant", "content": ai_reply})
+                col_chats.insert_one({"role": "assistant", "content": ai_reply, "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
