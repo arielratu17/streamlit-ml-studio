@@ -409,6 +409,26 @@ elif menu == "4. Klasterisasi":
 elif menu == "5. Riwayat Eksperimen & Diskusi AI (Groq)":
     st.title("💬 Riwayat Eksperimen & Diskusi dengan Groq AI")
 
+    def ask_groq(messages):
+        candidate_models = [
+            "llama-3.1-8b-instant",
+            "openai/gpt-oss-120b",
+            "openai/gpt-oss-20b",
+            "meta-llama/llama-4-scout-17b-16e-instruct"
+        ]
+        last_err = None
+        for m_name in candidate_models:
+            try:
+                res = groq_client.chat.completions.create(
+                    model=m_name,
+                    messages=messages
+                )
+                return res.choices[0].message.content
+            except Exception as e:
+                last_err = e
+                continue
+        raise RuntimeError(f"Semua model Groq gagal dihubungi: {last_err}")
+
     exps = list(col_experiments.find().sort("_id", -1).limit(20))
     if not exps:
         st.warning("Belum ada riwayat eksperimen. Jalankan model di menu Regresi, Klasifikasi, atau Klasterisasi terlebih dahulu.")
@@ -442,14 +462,10 @@ elif menu == "5. Riwayat Eksperimen & Diskusi AI (Groq)":
             st.session_state["messages"].append({"role": "user", "content": prompt_awal})
             col_chats.insert_one({"role": "user", "content": prompt_awal, "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
 
-            response = groq_client.chat.completions.create(
-                model="llama-3.3-70b-versatile",
-                messages=[
-                    {"role": "system", "content": "Anda adalah asisten dosen Data Science dan Machine Learning yang menjawab dalam bahasa Indonesia secara terstruktur dan analitis."},
-                    *st.session_state["messages"]
-                ]
-            )
-            ai_reply = response.choices[0].message.content
+            ai_reply = ask_groq([
+                {"role": "system", "content": "Anda adalah asisten dosen Data Science dan Machine Learning yang menjawab dalam bahasa Indonesia secara terstruktur dan analitis."},
+                *st.session_state["messages"]
+            ])
             st.session_state["messages"].append({"role": "assistant", "content": ai_reply})
             col_chats.insert_one({"role": "assistant", "content": ai_reply, "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
 
@@ -464,14 +480,10 @@ elif menu == "5. Riwayat Eksperimen & Diskusi AI (Groq)":
                 st.markdown(user_input)
 
             with st.chat_message("assistant"):
-                response = groq_client.chat.completions.create(
-                    model="llama-3.3-70b-versatile",
-                    messages=[
-                        {"role": "system", "content": f"Anda adalah asisten Data Science berbahasa Indonesia. Konteks eksperimen user:\n{ringkasan_exp}"},
-                        *st.session_state["messages"]
-                    ]
-                )
-                ai_reply = response.choices[0].message.content
+                ai_reply = ask_groq([
+                    {"role": "system", "content": f"Anda adalah asisten Data Science berbahasa Indonesia. Konteks eksperimen user:\n{ringkasan_exp}"},
+                    *st.session_state["messages"]
+                ])
                 st.markdown(ai_reply)
                 st.session_state["messages"].append({"role": "assistant", "content": ai_reply})
                 col_chats.insert_one({"role": "assistant", "content": ai_reply, "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
